@@ -56,5 +56,8 @@
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::after { transform: translateX(24px); }
   .switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+  .progress { margin-top: 10px; }
+  .progress:empty { display: none; }
+  input[type=range]:disabled { opacity: .5; }
   .card-foot { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
   #msg { min-height: 20px; margin: 10px 0; }
