@@ -61,6 +61,9 @@
     border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
   }
   select:disabled { opacity: .5; }
+  .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; min-height: 44px; }
+  .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .check input:disabled + span { opacity: .5; }
   .progress { margin-top: 10px; }
   .progress:empty { display: none; }
   input[type=range]:disabled { opacity: .5; }
