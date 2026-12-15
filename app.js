@@ -1,3 +1,6 @@
+// Shown at the bottom of the page. Raise it with every change to the app.
+const APP_VERSION = '2.1';
+
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_CONTROL = '7a1e0004-5c1f-4b8e-9d7a-4c616e746572';
@@ -442,6 +445,7 @@ function addDemo() {
   render();
 }
 
+$('appVersion').textContent = 'App v' + APP_VERSION;
 $('add').onclick = addLantern;
 $('export').onclick = exportThemes;
 $('import').onclick = () => { $('importFile').value = ''; $('importFile').click(); };

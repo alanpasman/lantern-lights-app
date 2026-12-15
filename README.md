@@ -7,4 +7,7 @@ Advanced holds each effect's colours and timing. A theme is a named copy of ever
 themes are kept in the browser and can be exported to and imported from a file. Tap Add lantern, pick the lantern, and enter its pairing
 code the first time.
 
+The app's version is at the bottom of the page (`APP_VERSION` in `app.js`); raise it with every
+change.
+
 Published with GitHub Pages on every push to `main`.
