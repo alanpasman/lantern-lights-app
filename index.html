@@ -23,6 +23,12 @@
 </label>
 <main id="list"></main>
 <p class="note" id="empty">Power a lantern, tap <b>Add lantern</b> and pick it from the list. Repeat for each lantern. The phone asks for the pairing code the first time.</p>
+<div class="tools" id="themeTools" hidden>
+  <span class="note">Saved themes are kept on this device.</span>
+  <button id="export">Export themes</button>
+  <button id="import">Import themes</button>
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+</div>
 
 <script src="app.js"></script>
 </body>

@@ -2,31 +2,177 @@ const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_CONTROL = '7a1e0004-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_DATA = '7a1e0005-5c1f-4b8e-9d7a-4c616e746572';
-const DEFAULTS = [1, 100, 50, 60, 33, 22, 0, 0, 0, 0];
-const CYCLE = 7;
-const EFFECT = 8;             // 0 fire, 1 ghost
+
+// A lantern's settings are one list of bytes. The first ten are the everyday controls; the rest
+// (firmware 2.0 and later) are the theme: each effect's colours and the numbers that shape it.
+// This list must match DEFAULTS in the firmware.
+const DEFAULTS = [
+  1, 100, 50, 60, 33, 22, 0, 0, 0, 0,
+  60, 0, 140, 180, 0, 255, 255, 90, 255,       // fire colours
+  255, 240, 198, 157, 195, 188, 10, 14, 20,    // fire rows
+  27, 48, 64, 117, 158, 177, 190, 240, 255,    // ghost colours
+  125, 30, 60, 15, 25,                         // ghost glow, breath depth, breath time, rise, spin
+  15, 50, 19, 75, 20, 60,                      // ghost short fade, long dark, gap
+  33, 33, 33, 30, 12, 20, 18, 45,              // ghost chances, ramp, shudder, wake lengths
+];
+const COUNT = DEFAULTS.length;
+const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9;
 const EFFECTS = ['Fire', 'Ghost'];
-const LOWPOWER = 9;           // 0 off, 1 on
+const NOT_IN_THEME = [POWER, LOWPOWER];   // a theme leaves these alone
 const CHUNK = 500;            // bytes of firmware per Bluetooth write
 const MAX_FIRMWARE = 3342336; // size of the lantern's firmware slot
-const POWER = 0;
 
-// One row per setting byte after power. text() turns the stored value into what is shown;
-// its second argument is all of the lantern's values.
+const whole = v => v;
+const pct = v => v + '%';
+const secs = unit => v => (v * unit).toFixed(1) + ' s';
+
+// The everyday sliders. text() turns the stored value into what is shown; its second argument
+// is all of the lantern's values.
 const ROWS = [
   { i: 1, name: 'Brightness', max: 255, text: v => Math.round(v / 2.55) + '%' },
   { i: 2, name: 'Speed', max: 100, text: v => '×' + Math.pow(2, (v - 50) / 25).toFixed(2) },
-  { i: 3, name: 'Intensity', max: 100, text: v => v },
-  { i: 4, name: 'Mist', max: 100, text: v => v },
-  { i: 5, name: 'Paleness', max: 100, text: v => v },
-  { i: 6, name: 'Colour', max: 255, cls: 'colour', text: (v, all) => all[CYCLE] ? 'cycling' : v === 0 ? 'purple' : Math.round(v * 360 / 256) + '°' },
+  { i: 3, name: 'Intensity', max: 100, text: whole },
+  { i: 4, name: 'Mist', max: 100, text: whole },
+  { i: 5, name: 'Paleness', max: 100, text: whole },
+  { i: 6, name: 'Colour', max: 255, cls: 'colour', text: (v, all) => all[CYCLE] ? 'cycling' : v === 0 ? 'as set' : Math.round(v * 360 / 256) + '°' },
   { i: 7, name: 'Colour cycle', max: 100, text: v => v === 0 ? 'off' : v },
 ];
 
+// The Advanced section. fx says which effect a group belongs to. A colour is three bytes from i.
+const ROW_NAMES = ['Bottom row', 'Middle row', 'Top row'];
+const ADVANCED = [
+  { name: 'Fire colours', fx: 0, items: [
+    { i: 10, colour: true, name: 'Dim' },
+    { i: 13, colour: true, name: 'Middle' },
+    { i: 16, colour: true, name: 'Brightest' },
+  ] },
+  { name: 'Fire rows', fx: 0, items: [
+    ...ROW_NAMES.map((n, k) => ({ i: 19 + k, name: n + ': brightest', max: 255, text: whole })),
+    ...ROW_NAMES.map((n, k) => ({ i: 22 + k, name: n + ': dip', max: 255, text: whole })),
+    ...ROW_NAMES.map((n, k) => ({ i: 25 + k, name: n + ': quickness', min: 1, max: 60, text: whole })),
+  ] },
+  { name: 'Ghost colours', fx: 1, items: [
+    { i: 28, colour: true, name: 'Dim' },
+    { i: 31, colour: true, name: 'Middle' },
+    { i: 34, colour: true, name: 'Brightest' },
+  ] },
+  { name: 'Ghost glow and wisp', fx: 1, items: [
+    { i: 37, name: 'Glow level', max: 255, text: whole },
+    { i: 38, name: 'Breathing depth', max: 120, text: whole },
+    { i: 39, name: 'One breath', min: 5, max: 255, text: secs(0.1) },
+    { i: 40, name: 'Wisp rise', max: 100, text: v => v ? (100 / v).toFixed(1) + ' s per LED' : 'still' },
+    { i: 41, name: 'Wisp sideways drift', max: 100, text: whole },
+  ] },
+  { name: 'Ghost fades and darks', fx: 1, items: [
+    { i: 46, name: 'Time between fades: shortest', min: 1, max: 255, text: secs(0.5) },
+    { i: 47, name: 'Time between fades: longest', min: 1, max: 255, text: secs(0.5) },
+    { i: 42, name: 'Short fade: shortest', min: 1, max: 255, text: secs(0.1) },
+    { i: 43, name: 'Short fade: longest', min: 1, max: 255, text: secs(0.1) },
+    { i: 48, name: 'Long darks', max: 100, text: v => v + ' in 100 fades' },
+    { i: 44, name: 'Long dark: shortest', min: 1, max: 255, text: secs(0.2) },
+    { i: 45, name: 'Long dark: longest', min: 1, max: 255, text: secs(0.2) },
+  ] },
+  { name: 'Ghost wakes and shudders', fx: 1, items: [
+    { i: 49, name: 'Wakes that flicker on', max: 100, text: pct },
+    { i: 50, name: 'Wakes that build from the bottom', max: 100, text: pct },
+    { i: 54, name: 'Flicker wake length', min: 3, max: 100, text: secs(0.1) },
+    { i: 55, name: 'Build-up wake length', min: 5, max: 150, text: secs(0.1) },
+    { i: 51, name: 'Ramp (higher is sharper)', min: 3, max: 100, text: whole },
+    { i: 52, name: 'Shudders', max: 60, text: v => v === 0 ? 'none' : v },
+    { i: 53, name: 'Shudder depth (lower is deeper)', max: 100, text: pct },
+  ] },
+];
+const SLIDERS = ROWS.concat(...ADVANCED.map(g => g.items.filter(it => !it.colour)));
+const COLOURS = [].concat(...ADVANCED.map(g => g.items.filter(it => it.colour)));
+
 const demo = new URLSearchParams(location.search).has('demo');
-const lanterns = [];   // { name, device, settings, otaControl, otaData, version, values, connected, busy, dirty, updating, el }
+const lanterns = [];   // { name, device, settings, otaControl, otaData, version, count, values, connected, busy, dirty, updating, el }
 const $ = id => document.getElementById(id);
 const say = (text, warn) => { $('msg').textContent = text || ''; $('msg').className = warn ? 'note warn' : 'note'; };
+const hex = (v, i) => '#' + [0, 1, 2].map(k => v[i + k].toString(16).padStart(2, '0')).join('');
+const linked = () => $('link').checked && !$('linkRow').hidden;
+const targets = l => linked() ? lanterns.filter(x => x.connected) : [l];
+
+// ---- Themes ----
+// A theme is a full list of setting values with a name. The two built in are the firmware's
+// defaults; the rest are kept on this device and can be exported to a file.
+const BUILT_IN = [
+  { name: 'Purple fire', values: DEFAULTS },
+  { name: 'Ghost', values: DEFAULTS.map((v, i) => i === EFFECT ? 1 : v) },
+];
+function validTheme(t) {
+  return !!t && typeof t.name === 'string' && t.name.length > 0 && t.name.length <= 40 &&
+    Array.isArray(t.values) && t.values.length >= 10 && t.values.length <= 255 &&
+    t.values.every(v => Number.isInteger(v) && v >= 0 && v <= 255);
+}
+let saved = [];
+try { saved = JSON.parse(localStorage.getItem('lantern-themes') || '[]').filter(validTheme); } catch (e) { saved = []; }
+const themes = () => BUILT_IN.concat(saved);
+const storeThemes = () => localStorage.setItem('lantern-themes', JSON.stringify(saved));
+
+function applyTheme(l, name) {
+  const t = themes().find(x => x.name === name);
+  if (!t) return;
+  for (const x of targets(l)) {
+    for (let i = 0; i < COUNT && i < t.values.length; i++) if (!NOT_IN_THEME.includes(i)) x.values[i] = t.values[i];
+    show(x);
+    send(x);
+  }
+}
+
+function saveTheme(l) {
+  const name = (prompt('Name for this theme:') || '').trim().slice(0, 40);
+  if (!name) return;
+  if (BUILT_IN.some(t => t.name === name)) { say('"' + name + '" is a built-in theme. Pick another name.', true); return; }
+  saved = saved.filter(t => t.name !== name).concat({ name, values: Array.from(l.values) });
+  storeThemes();
+  renderThemes(name);
+  say('Saved theme "' + name + '".');
+}
+
+function deleteTheme(name) {
+  if (!saved.some(t => t.name === name)) { say('Built-in themes cannot be deleted.', true); return; }
+  if (!confirm('Delete theme "' + name + '"?')) return;
+  saved = saved.filter(t => t.name !== name);
+  storeThemes();
+  renderThemes();
+}
+
+function exportThemes() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(saved, null, 1)], { type: 'application/json' }));
+  a.download = 'lantern-themes.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function importThemes(file) {
+  try {
+    const list = JSON.parse(await file.text());
+    const good = (Array.isArray(list) ? list : []).filter(t => validTheme(t) && !BUILT_IN.some(b => b.name === t.name));
+    if (!good.length) throw new Error('no themes in it');
+    for (const t of good) saved = saved.filter(x => x.name !== t.name).concat({ name: t.name, values: t.values });
+    storeThemes();
+    renderThemes();
+    say('Imported ' + good.length + ' theme' + (good.length === 1 ? '' : 's') + '.');
+  } catch (e) {
+    say('Could not read ' + file.name + ': ' + e.message, true);
+  }
+}
+
+// Fill every card's theme list. keep = the name to leave selected.
+function renderThemes(keep) {
+  for (const l of lanterns) {
+    if (!l.el) continue;
+    const sel = l.el.querySelector('.theme');
+    const was = keep || sel.value;
+    sel.textContent = '';
+    for (const t of themes()) sel.append(new Option(t.name, t.name));
+    if (themes().some(t => t.name === was)) sel.value = was;
+  }
+  $('themeTools').hidden = lanterns.length === 0;
+  $('export').disabled = saved.length === 0;
+}
 
 // ---- Bluetooth ----
 // The first read is what brings up Android's pairing prompt (code on first use only).
@@ -45,7 +191,7 @@ async function connect(l) {
       'remove the lantern in the phone\'s Bluetooth settings (Forget) and add it again.');
   }
   for (let i = 0; i < l.values.length && i < v.byteLength; i++) l.values[i] = v.getUint8(i);
-  l.count = v.byteLength;   // older firmware has fewer settings
+  l.count = Math.min(v.byteLength, COUNT);   // older firmware has fewer settings
   // Version and firmware update. A lantern with older firmware has neither.
   l.otaControl = l.otaData = null;
   l.version = '';
@@ -68,7 +214,7 @@ async function addLantern() {
     const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
     let l = lanterns.find(x => x.device === device || x.device.id === device.id);
     if (!l) {
-      l = { name: device.name || 'Lantern', device, values: Uint8Array.from(DEFAULTS), connected: false };
+      l = { name: device.name || 'Lantern', device, values: Uint8Array.from(DEFAULTS), count: COUNT, connected: false };
       lanterns.push(l);
       device.addEventListener('gattserverdisconnected', () => { l.connected = false; render(); });
     }
@@ -80,6 +226,8 @@ async function addLantern() {
 }
 
 // Send the lantern's values. If a send is in flight, the newest values go out when it ends.
+// A short list fits one unconfirmed packet. The full list may not on every phone, so it is
+// sent as a confirmed write, which Bluetooth splits up when it has to.
 async function send(l) {
   if (!l.connected || demo || l.updating) return;
   if (l.busy) { l.dirty = true; return; }
@@ -87,7 +235,9 @@ async function send(l) {
   try {
     do {
       l.dirty = false;
-      await l.settings.writeValueWithoutResponse(l.values.slice());
+      const data = l.values.slice(0, l.count);
+      if (data.length <= 20) await l.settings.writeValueWithoutResponse(data);
+      else await l.settings.writeValueWithResponse(data);
     } while (l.dirty);
   } catch (e) {
     say(l.name + ': ' + e.message, true);
@@ -95,23 +245,18 @@ async function send(l) {
   l.busy = false;
 }
 
-// Change one value on a lantern, or on every connected lantern when linked.
-function change(l, i, value) {
-  const all = $('link').checked && !$('linkRow').hidden;
-  for (const t of all ? lanterns.filter(x => x.connected) : [l]) {
-    t.values[i] = value;
+// Change values on a lantern, or on every connected lantern when linked. pairs: [[index, value], ...]
+function change(l, pairs) {
+  for (const t of targets(l)) {
+    for (const [i, value] of pairs) t.values[i] = value;
     show(t);
     send(t);
   }
 }
 
+// Back to the built-in look, keeping power, the chosen effect and low power.
 function reset(l) {
-  const all = $('link').checked && !$('linkRow').hidden;
-  for (const t of all ? lanterns.filter(x => x.connected) : [l]) {
-    t.values.set(DEFAULTS.slice(1, EFFECT), 1);   // everything but power and the effect
-    show(t);
-    send(t);
-  }
+  change(l, DEFAULTS.map((v, i) => [i, v]).filter(([i]) => i !== POWER && i !== EFFECT && i !== LOWPOWER));
 }
 
 // ---- Firmware update ----
@@ -176,14 +321,27 @@ async function update(l, file) {
 // Put a lantern's values into its card.
 function show(l) {
   if (!l.el) return;
-  l.el.querySelector('.power').checked = l.values[POWER] === 1;
-  l.el.querySelector('.effect').value = l.values[EFFECT];
-  l.el.querySelector('.lowpower').checked = l.values[LOWPOWER] === 1;
-  for (const r of ROWS) {
-    const input = l.el.querySelector('[data-i="' + r.i + '"]');
-    if (document.activeElement !== input || +input.value !== l.values[r.i]) input.value = l.values[r.i];
-    l.el.querySelector('[data-t="' + r.i + '"]').textContent = r.text(l.values[r.i], l.values);
+  const q = s => l.el.querySelector(s);
+  q('.power').checked = l.values[POWER] === 1;
+  q('.effect').value = l.values[EFFECT];
+  q('.lowpower').checked = l.values[LOWPOWER] === 1;
+  for (const r of SLIDERS) {
+    const input = q('input[data-i="' + r.i + '"]');
+    if (+input.value !== l.values[r.i]) input.value = l.values[r.i];
+    q('[data-t="' + r.i + '"]').textContent = r.text(l.values[r.i], l.values);
   }
+  for (const c of COLOURS) {
+    const input = q('input[data-c="' + c.i + '"]');
+    const value = hex(l.values, c.i);
+    if (input.value !== value) input.value = value;
+  }
+  // Only the chosen effect's groups are shown in Advanced.
+  l.el.querySelectorAll('.group').forEach(g => { g.hidden = +g.dataset.fx !== l.values[EFFECT]; });
+}
+
+function sliderRow(r) {
+  return '<div class="row"><label>' + r.name + ' <b data-t="' + r.i + '"></b></label>' +
+    '<input type="range" min="' + (r.min || 0) + '" max="' + r.max + '" data-i="' + r.i + '" class="' + (r.cls || '') + '"></div>';
 }
 
 function card(l) {
@@ -193,36 +351,56 @@ function card(l) {
     '<div class="card-head"><h2></h2><span class="status"></span>' +
     '<label class="switch"><input type="checkbox" class="power" aria-label="Power"><span></span></label></div>' +
     '<div class="rows">' +
+    '<div class="row"><label>Theme</label><div class="pick"><select class="theme"></select>' +
+    '<button class="apply">Apply</button></div>' +
+    '<div class="pick"><button class="save">Save as theme</button><button class="delete">Delete theme</button></div></div>' +
     '<div class="row"><label>Effect</label><select class="effect">' +
     EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
-    ROWS.map(r =>
-      '<div class="row"><label for="r' + r.i + '">' + r.name + ' <b data-t="' + r.i + '"></b></label>' +
-      '<input type="range" min="0" max="' + r.max + '" data-i="' + r.i + '" class="' + (r.cls || '') + '"></div>').join('') +
+    ROWS.map(sliderRow).join('') +
     '<label class="check"><input type="checkbox" class="lowpower"><span>Low power</span></label>' +
+    '<details class="advanced"><summary>Advanced</summary>' +
+    ADVANCED.map(g =>
+      '<div class="group" data-fx="' + g.fx + '"><h3>' + g.name + '</h3>' +
+      g.items.map(it => it.colour
+        ? '<div class="row swatch"><label>' + it.name + '</label><input type="color" data-c="' + it.i + '"></div>'
+        : sliderRow(it)).join('') +
+      '</div>').join('') +
+    '</details>' +
     '</div>' +
     '<div class="card-foot"><button class="reset">Reset to defaults</button>' +
     '<button class="update">Update firmware</button>' +
     '<button class="reconnect primary">Reconnect</button><button class="remove">Remove</button></div>' +
     '<input type="file" class="file" accept=".bin,application/octet-stream" hidden>' +
     '<div class="progress note"></div>';
-  el.querySelector('h2').textContent = l.name;
-  el.querySelectorAll('.row').forEach((row, n) => {       // unique ids so each label names its slider
-    const id = 's' + Math.random().toString(36).slice(2);
-    row.querySelector('label').htmlFor = id;
-    row.querySelector('input, select').id = id;
+  const q = s => el.querySelector(s);
+  q('h2').textContent = l.name;
+  el.querySelectorAll('.row').forEach(row => {       // unique ids so each label names its control
+    const control = row.querySelector('input, select');
+    if (!control) return;
+    control.id = 's' + Math.random().toString(36).slice(2);
+    row.querySelector('label').htmlFor = control.id;
   });
-  el.querySelector('.power').onchange = e => change(l, POWER, e.target.checked ? 1 : 0);
-  el.querySelector('.effect').onchange = e => change(l, EFFECT, +e.target.value);
-  el.querySelector('.lowpower').onchange = e => change(l, LOWPOWER, e.target.checked ? 1 : 0);
+  q('.power').onchange = e => change(l, [[POWER, e.target.checked ? 1 : 0]]);
+  q('.effect').onchange = e => change(l, [[EFFECT, +e.target.value]]);
+  q('.lowpower').onchange = e => change(l, [[LOWPOWER, e.target.checked ? 1 : 0]]);
   el.querySelectorAll('input[type=range]').forEach(input => {
-    input.oninput = () => change(l, +input.dataset.i, +input.value);
+    input.oninput = () => change(l, [[+input.dataset.i, +input.value]]);
   });
-  el.querySelector('.reset').onclick = () => reset(l);
-  const file = el.querySelector('.file');
-  el.querySelector('.update').onclick = () => { file.value = ''; file.click(); };
+  el.querySelectorAll('input[type=color]').forEach(input => {
+    input.oninput = () => {
+      const i = +input.dataset.c, n = parseInt(input.value.slice(1), 16);
+      change(l, [[i, n >> 16], [i + 1, n >> 8 & 255], [i + 2, n & 255]]);
+    };
+  });
+  q('.apply').onclick = () => applyTheme(l, q('.theme').value);
+  q('.save').onclick = () => saveTheme(l);
+  q('.delete').onclick = () => deleteTheme(q('.theme').value);
+  q('.reset').onclick = () => reset(l);
+  const file = q('.file');
+  q('.update').onclick = () => { file.value = ''; file.click(); };
   file.onchange = () => { if (file.files[0]) update(l, file.files[0]); };
-  el.querySelector('.reconnect').onclick = () => connect(l).catch(e => say(e.message, true));
-  el.querySelector('.remove').onclick = () => {
+  q('.reconnect').onclick = () => connect(l).catch(e => say(e.message, true));
+  q('.remove').onclick = () => {
     if (l.device && l.device.gatt.connected) l.device.gatt.disconnect();
     lanterns.splice(lanterns.indexOf(l), 1);
     el.remove();
@@ -234,32 +412,41 @@ function card(l) {
 function render() {
   for (const l of lanterns) {
     if (!l.el) { l.el = card(l); $('list').append(l.el); }
+    const q = s => l.el.querySelector(s);
+    const busy = !!l.updating;
+    const themed = l.count >= COUNT;   // firmware 2.0 or later: has the theme bytes
     l.el.classList.toggle('off-line', !l.connected);
-    l.el.querySelector('.status').textContent = l.connected ? (l.version || '') : 'Not connected';
-    l.el.querySelector('.power').disabled = !l.connected || !!l.updating;
-    l.el.querySelectorAll('input[type=range]').forEach(input => { input.disabled = !!l.updating; });
-    l.el.querySelector('.effect').disabled = !!l.updating || (l.count || 10) <= EFFECT;   // needs firmware 1.2
-    l.el.querySelector('.lowpower').disabled = !!l.updating || (l.count || 10) <= LOWPOWER;   // needs firmware 1.6
-    l.el.querySelector('.reset').hidden = !l.connected;
-    l.el.querySelector('.reset').disabled = !!l.updating;
-    l.el.querySelector('.update').hidden = !l.connected || demo;
-    l.el.querySelector('.update').disabled = !!l.updating;
-    l.el.querySelector('.remove').disabled = !!l.updating;
-    l.el.querySelector('.reconnect').hidden = l.connected;
+    q('.status').textContent = l.connected ? (l.version || '') : 'Not connected';
+    q('.power').disabled = !l.connected || busy;
+    l.el.querySelectorAll('.rows input, .rows select, .rows button').forEach(c => { c.disabled = busy; });
+    if (l.count <= EFFECT) q('.effect').disabled = true;       // needs firmware 1.2
+    if (l.count <= LOWPOWER) q('.lowpower').disabled = true;   // needs firmware 1.6
+    q('.advanced').hidden = !themed;
+    q('.save').disabled = busy || !themed;
+    q('.reset').hidden = !l.connected;
+    q('.reset').disabled = busy;
+    q('.update').hidden = !l.connected || demo;
+    q('.update').disabled = busy;
+    q('.remove').disabled = busy;
+    q('.reconnect').hidden = l.connected;
     show(l);
   }
   $('empty').hidden = lanterns.length > 0;
   $('linkRow').hidden = lanterns.filter(l => l.connected).length < 2;
+  renderThemes();
 }
 
 function addDemo() {
   const n = lanterns.length + 1;
-  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), connected: n !== 3 });
+  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), count: COUNT, version: 'v2.0', connected: n !== 3 });
   render();
 }
 
 $('add').onclick = addLantern;
-if (demo) { addDemo(); addDemo(); say('Demo: no Bluetooth, the sliders change nothing.'); }
+$('export').onclick = exportThemes;
+$('import').onclick = () => { $('importFile').value = ''; $('importFile').click(); };
+$('importFile').onchange = () => { if ($('importFile').files[0]) importThemes($('importFile').files[0]); };
+if (demo) { addDemo(); addDemo(); say('Demo: no Bluetooth, the controls change nothing.'); }
 else if (!navigator.bluetooth) {
   $('add').disabled = true;
   say('This browser has no Web Bluetooth. Open the page in Chrome on Android, or Chrome on a computer.', true);
