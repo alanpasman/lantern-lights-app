@@ -2,8 +2,10 @@ const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_CONTROL = '7a1e0004-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_DATA = '7a1e0005-5c1f-4b8e-9d7a-4c616e746572';
-const DEFAULTS = [1, 100, 50, 60, 33, 22, 0, 0];
+const DEFAULTS = [1, 100, 50, 60, 33, 22, 0, 0, 0];
 const CYCLE = 7;
+const EFFECT = 8;             // 0 fire, 1 ghost
+const EFFECTS = ['Fire', 'Ghost'];
 const CHUNK = 500;            // bytes of firmware per Bluetooth write
 const MAX_FIRMWARE = 3342336; // size of the lantern's firmware slot
 const POWER = 0;
@@ -42,6 +44,7 @@ async function connect(l) {
       'remove the lantern in the phone\'s Bluetooth settings (Forget) and add it again.');
   }
   for (let i = 0; i < l.values.length && i < v.byteLength; i++) l.values[i] = v.getUint8(i);
+  l.count = v.byteLength;   // older firmware has fewer settings
   // Version and firmware update. A lantern with older firmware has neither.
   l.otaControl = l.otaData = null;
   l.version = '';
@@ -104,7 +107,7 @@ function change(l, i, value) {
 function reset(l) {
   const all = $('link').checked && !$('linkRow').hidden;
   for (const t of all ? lanterns.filter(x => x.connected) : [l]) {
-    t.values.set(DEFAULTS.slice(1), 1);   // everything but power
+    t.values.set(DEFAULTS.slice(1, EFFECT), 1);   // everything but power and the effect
     show(t);
     send(t);
   }
@@ -173,6 +176,7 @@ async function update(l, file) {
 function show(l) {
   if (!l.el) return;
   l.el.querySelector('.power').checked = l.values[POWER] === 1;
+  l.el.querySelector('.effect').value = l.values[EFFECT];
   for (const r of ROWS) {
     const input = l.el.querySelector('[data-i="' + r.i + '"]');
     if (document.activeElement !== input || +input.value !== l.values[r.i]) input.value = l.values[r.i];
@@ -187,6 +191,8 @@ function card(l) {
     '<div class="card-head"><h2></h2><span class="status"></span>' +
     '<label class="switch"><input type="checkbox" class="power" aria-label="Power"><span></span></label></div>' +
     '<div class="rows">' +
+    '<div class="row"><label>Effect</label><select class="effect">' +
+    EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
     ROWS.map(r =>
       '<div class="row"><label for="r' + r.i + '">' + r.name + ' <b data-t="' + r.i + '"></b></label>' +
       '<input type="range" min="0" max="' + r.max + '" data-i="' + r.i + '" class="' + (r.cls || '') + '"></div>').join('') +
@@ -200,9 +206,10 @@ function card(l) {
   el.querySelectorAll('.row').forEach((row, n) => {       // unique ids so each label names its slider
     const id = 's' + Math.random().toString(36).slice(2);
     row.querySelector('label').htmlFor = id;
-    row.querySelector('input').id = id;
+    row.querySelector('input, select').id = id;
   });
   el.querySelector('.power').onchange = e => change(l, POWER, e.target.checked ? 1 : 0);
+  el.querySelector('.effect').onchange = e => change(l, EFFECT, +e.target.value);
   el.querySelectorAll('input[type=range]').forEach(input => {
     input.oninput = () => change(l, +input.dataset.i, +input.value);
   });
@@ -227,6 +234,7 @@ function render() {
     l.el.querySelector('.status').textContent = l.connected ? (l.version || '') : 'Not connected';
     l.el.querySelector('.power').disabled = !l.connected || !!l.updating;
     l.el.querySelectorAll('input[type=range]').forEach(input => { input.disabled = !!l.updating; });
+    l.el.querySelector('.effect').disabled = !!l.updating || (l.count || 9) <= EFFECT;   // needs firmware 1.2
     l.el.querySelector('.reset').hidden = !l.connected;
     l.el.querySelector('.reset').disabled = !!l.updating;
     l.el.querySelector('.update').hidden = !l.connected || demo;

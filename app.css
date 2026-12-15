@@ -56,6 +56,11 @@
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::after { transform: translateX(24px); }
   .switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+  select {
+    width: 100%; min-height: 44px; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+  }
+  select:disabled { opacity: .5; }
   .progress { margin-top: 10px; }
   .progress:empty { display: none; }
   input[type=range]:disabled { opacity: .5; }
