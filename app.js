@@ -1,5 +1,5 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
@@ -17,7 +17,9 @@ const DEFAULTS = [
   125, 30, 60, 15, 25,                         // ghost glow, breath depth, breath time, rise, spin
   15, 50, 19, 75, 20, 60,                      // ghost short fade, long dark, gap
   33, 33, 33, 30, 12, 20, 18, 45,              // ghost chances, ramp, shudder, wake lengths
+  100, 70,                                     // rotate (100 is off), rotation depth
 ];
+const THEMED = 56;            // a lantern with at least this many settings has the theme bytes (firmware 2.0)
 const COUNT = DEFAULTS.length;
 const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9;
 const EFFECTS = ['Fire', 'Ghost'];
@@ -39,11 +41,16 @@ const ROWS = [
   { i: 5, name: 'Paleness', max: 100, text: whole },
   { i: 6, name: 'Colour', max: 255, cls: 'colour', text: (v, all) => all[CYCLE] ? 'cycling' : v === 0 ? 'as set' : Math.round(v * 360 / 256) + '°' },
   { i: 7, name: 'Colour cycle', max: 100, text: v => v === 0 ? 'off' : v },
+  // The middle of the slider is off; it snaps there. Either side turns the light one way.
+  { i: 56, name: 'Rotate', max: 200, snap: 100, text: v => v === 100 ? 'off' : (v > 100 ? '\u21bb ' : '\u21ba ') + Math.abs(v - 100) },
 ];
 
-// The Advanced section. fx says which effect a group belongs to. A colour is three bytes from i.
+// The Advanced section. fx says which effect a group belongs to (-1: both). A colour is three bytes from i.
 const ROW_NAMES = ['Bottom row', 'Middle row', 'Top row'];
 const ADVANCED = [
+  { name: 'Rotation', fx: -1, items: [
+    { i: 57, name: 'How dark the far side gets', max: 100, text: pct },
+  ] },
   { name: 'Fire colours', fx: 0, items: [
     { i: 10, colour: true, name: 'Dim' },
     { i: 13, colour: true, name: 'Middle' },
@@ -339,7 +346,7 @@ function show(l) {
     if (input.value !== value) input.value = value;
   }
   // Only the chosen effect's groups are shown in Advanced.
-  l.el.querySelectorAll('.group').forEach(g => { g.hidden = +g.dataset.fx !== l.values[EFFECT]; });
+  l.el.querySelectorAll('.group').forEach(g => { g.hidden = +g.dataset.fx >= 0 && +g.dataset.fx !== l.values[EFFECT]; });
 }
 
 function sliderRow(r) {
@@ -387,7 +394,11 @@ function card(l) {
   q('.effect').onchange = e => change(l, [[EFFECT, +e.target.value]]);
   q('.lowpower').onchange = e => change(l, [[LOWPOWER, e.target.checked ? 1 : 0]]);
   el.querySelectorAll('input[type=range]').forEach(input => {
-    input.oninput = () => change(l, [[+input.dataset.i, +input.value]]);
+    const row = SLIDERS.find(r => r.i === +input.dataset.i);
+    input.oninput = () => {
+      if (row.snap !== undefined && Math.abs(+input.value - row.snap) <= 4) input.value = row.snap;
+      change(l, [[row.i, +input.value]]);
+    };
   });
   el.querySelectorAll('input[type=color]').forEach(input => {
     input.oninput = () => {
@@ -417,11 +428,13 @@ function render() {
     if (!l.el) { l.el = card(l); $('list').append(l.el); }
     const q = s => l.el.querySelector(s);
     const busy = !!l.updating;
-    const themed = l.count >= COUNT;   // firmware 2.0 or later: has the theme bytes
+    const themed = l.count >= THEMED;   // firmware 2.0 or later: has the theme bytes
     l.el.classList.toggle('off-line', !l.connected);
     q('.status').textContent = l.connected ? (l.version || '') : 'Not connected';
     q('.power').disabled = !l.connected || busy;
     l.el.querySelectorAll('.rows input, .rows select, .rows button').forEach(c => { c.disabled = busy; });
+    // A setting the lantern's firmware does not have yet is greyed out.
+    l.el.querySelectorAll('input[data-i]').forEach(c => { if (+c.dataset.i >= l.count) c.disabled = true; });
     if (l.count <= EFFECT) q('.effect').disabled = true;       // needs firmware 1.2
     if (l.count <= LOWPOWER) q('.lowpower').disabled = true;   // needs firmware 1.6
     q('.advanced').hidden = !themed;
