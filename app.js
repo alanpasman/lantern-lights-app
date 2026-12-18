@@ -1,5 +1,5 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '2.2';
+const APP_VERSION = '3.0';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
@@ -8,6 +8,7 @@ const OTA_DATA = '7a1e0005-5c1f-4b8e-9d7a-4c616e746572';
 
 // A lantern's settings are one list of bytes. The first ten are the everyday controls; the rest
 // (firmware 2.0 and later) are the theme: each effect's colours and the numbers that shape it.
+// Firmware 3.0 added the link settings and a block of 12 for each effect from Candle on.
 // This list must match DEFAULTS in the firmware.
 const DEFAULTS = [
   1, 100, 50, 60, 33, 22, 0, 0, 0, 0,
@@ -18,16 +19,26 @@ const DEFAULTS = [
   15, 50, 19, 75, 20, 60,                      // ghost short fade, long dark, gap
   33, 33, 33, 30, 12, 20, 18, 45,              // ghost chances, ramp, shudder, wake lengths
   100, 70,                                     // rotate (100 is off), rotation depth
+  1, 30, 50,                                   // link on, together, ghost pass
+  255, 60, 0, 255, 120, 10, 255, 170, 50, 50, 6, 45,     // candle
+  150, 10, 0, 255, 70, 0, 255, 200, 80, 90, 20, 4,       // embers
+  20, 30, 140, 70, 90, 255, 255, 255, 255, 8, 90, 100,   // storm
+  0, 255, 80, 0, 170, 220, 150, 40, 255, 50, 60, 55,     // aurora
+  120, 0, 0, 255, 0, 10, 255, 70, 50, 56, 25, 65,        // heartbeat
+  0, 20, 150, 0, 110, 220, 130, 255, 230, 50, 60, 15,    // underwater
+  255, 200, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0,              // lamp
 ];
 const THEMED = 56;            // a lantern with at least this many settings has the theme bytes (firmware 2.0)
 const COUNT = DEFAULTS.length;
-const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9;
-const EFFECTS = ['Fire', 'Ghost'];
-const NOT_IN_THEME = [POWER, LOWPOWER];   // a theme leaves these alone
+const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9, LINK = 58, TOGETHER = 59, PASS = 60;
+const EFFECTS = ['Fire', 'Ghost', 'Candle', 'Embers', 'Storm', 'Aurora', 'Heartbeat', 'Underwater', 'Lamp'];
+const block = fx => 61 + (fx - 2) * 12;   // first setting of an effect's block, Candle (2) and later
+const NOT_IN_THEME = [POWER, LOWPOWER, LINK, TOGETHER, PASS];   // a theme leaves these alone
 const CHUNK = 500;            // bytes of firmware per Bluetooth write
 const MAX_FIRMWARE = 3342336; // size of the lantern's firmware slot
 
 const whole = v => v;
+const aMinute = v => v === 0 ? 'none' : v + ' a minute';
 const pct = v => v + '%';
 const secs = unit => v => (v * unit).toFixed(1) + ' s';
 
@@ -48,6 +59,10 @@ const ROWS = [
 // The Advanced section. fx says which effect a group belongs to (-1: both). A colour is three bytes from i.
 const ROW_NAMES = ['Bottom row', 'Middle row', 'Top row'];
 const ADVANCED = [
+  { name: 'Lanterns together', fx: -1, items: [
+    { i: TOGETHER, name: 'In step', max: 100, text: v => v === 0 ? 'never' : v + '% of the time' },
+    { i: PASS, name: 'Ghost moves to another lantern', max: 100, text: v => v === 0 ? 'never' : v + ' in 100 fades' },
+  ] },
   { name: 'Rotation', fx: -1, items: [
     { i: 57, name: 'How dark the far side gets', max: 100, text: pct },
   ] },
@@ -91,6 +106,37 @@ const ADVANCED = [
     { i: 52, name: 'Shudders', max: 60, text: v => v === 0 ? 'none' : v },
     { i: 53, name: 'Shudder depth (lower is deeper)', max: 100, text: pct },
   ] },
+  // Firmware 3.0 effects: three colours, then three numbers.
+  ...[
+    [2, 'Candle', ['Dim', 'Middle', 'Brightest'], [
+      { name: 'Flicker', max: 100, text: whole },
+      { name: 'Draughts', max: 60, text: aMinute },
+      { name: 'Top row dimmer by', max: 100, text: pct }]],
+    [3, 'Embers', ['Dim', 'Middle', 'Sparks'], [
+      { name: 'Glow level', max: 170, text: whole },
+      { name: 'Sparks', max: 120, text: aMinute },
+      { name: 'Gusts of wind', max: 30, text: aMinute }]],
+    [4, 'Storm', ['Clouds', 'Middle', 'Lightning'], [
+      { name: 'Lightning', max: 60, text: aMinute },
+      { name: 'Cloud glow', max: 180, text: whole },
+      { name: 'Flash brightness', max: 100, text: pct }]],
+    [5, 'Aurora', ['First', 'Second', 'Third'], [
+      { name: 'Drift speed', max: 200, text: whole },
+      { name: 'Colour spread', max: 100, text: pct },
+      { name: 'Dark gaps', max: 100, text: pct }]],
+    [6, 'Heartbeat', ['Dim', 'Middle', 'Brightest'], [
+      { name: 'Beats', min: 20, max: 180, text: aMinute },
+      { name: 'Resting glow', max: 100, text: pct },
+      { name: 'Second beat', max: 100, text: pct }]],
+    [7, 'Underwater', ['Deep', 'Middle', 'Glints'], [
+      { name: 'Ripple speed', max: 200, text: whole },
+      { name: 'Ripple depth', max: 100, text: pct },
+      { name: 'Glints', max: 120, text: aMinute }]],
+    [8, 'Lamp', ['Colour'], []],
+  ].map(([fx, name, colours, numbers]) => ({ name, fx, items: [
+    ...colours.map((c, k) => ({ i: block(fx) + k * 3, colour: true, name: c })),
+    ...numbers.map((n, k) => ({ i: block(fx) + 9 + k, ...n })),
+  ] })),
 ];
 const SLIDERS = ROWS.concat(...ADVANCED.map(g => g.items.filter(it => !it.colour)));
 const COLOURS = [].concat(...ADVANCED.map(g => g.items.filter(it => it.colour)));
@@ -104,12 +150,10 @@ const linked = () => $('link').checked && !$('linkRow').hidden;
 const targets = l => linked() ? lanterns.filter(x => x.connected) : [l];
 
 // ---- Themes ----
-// A theme is a full list of setting values with a name. The two built in are the firmware's
-// defaults; the rest are kept on this device and can be exported to a file.
-const BUILT_IN = [
-  { name: 'Purple fire', values: DEFAULTS },
-  { name: 'Ghost', values: DEFAULTS.map((v, i) => i === EFFECT ? 1 : v) },
-];
+// A theme is a full list of setting values with a name. The built-in ones are the firmware's
+// defaults, one for each effect; the rest are kept on this device and can be exported to a file.
+const BUILT_IN = EFFECTS.map((name, fx) => (
+  { name: fx ? name : 'Purple fire', values: DEFAULTS.map((v, i) => i === EFFECT ? fx : v) }));
 function validTheme(t) {
   return !!t && typeof t.name === 'string' && t.name.length > 0 && t.name.length <= 40 &&
     Array.isArray(t.values) && t.values.length >= 10 && t.values.length <= 255 &&
@@ -264,9 +308,9 @@ function change(l, pairs) {
   }
 }
 
-// Back to the built-in look, keeping power, the chosen effect and low power.
+// Back to the built-in look, keeping power, the chosen effect, low power and the link settings.
 function reset(l) {
-  change(l, DEFAULTS.map((v, i) => [i, v]).filter(([i]) => i !== POWER && i !== EFFECT && i !== LOWPOWER));
+  change(l, DEFAULTS.map((v, i) => [i, v]).filter(([i]) => i !== EFFECT && !NOT_IN_THEME.includes(i)));
 }
 
 // ---- Firmware update ----
@@ -335,6 +379,7 @@ function show(l) {
   q('.power').checked = l.values[POWER] === 1;
   q('.effect').value = l.values[EFFECT];
   q('.lowpower').checked = l.values[LOWPOWER] === 1;
+  q('.talk').checked = l.values[LINK] === 1;
   for (const r of SLIDERS) {
     const input = q('input[data-i="' + r.i + '"]');
     if (+input.value !== l.values[r.i]) input.value = l.values[r.i];
@@ -367,6 +412,7 @@ function card(l) {
     '<div class="row"><label>Effect</label><select class="effect">' +
     EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
     ROWS.map(sliderRow).join('') +
+    '<label class="check"><input type="checkbox" class="talk"><span>Link with other lanterns</span></label>' +
     '<label class="check"><input type="checkbox" class="lowpower"><span>Low power</span></label>' +
     '<details class="advanced"><summary>Advanced</summary>' +
     ADVANCED.map(g =>
@@ -393,6 +439,7 @@ function card(l) {
   q('.power').onchange = e => change(l, [[POWER, e.target.checked ? 1 : 0]]);
   q('.effect').onchange = e => change(l, [[EFFECT, +e.target.value]]);
   q('.lowpower').onchange = e => change(l, [[LOWPOWER, e.target.checked ? 1 : 0]]);
+  q('.talk').onchange = e => change(l, [[LINK, e.target.checked ? 1 : 0]]);
   el.querySelectorAll('input[type=range]').forEach(input => {
     const row = SLIDERS.find(r => r.i === +input.dataset.i);
     input.oninput = () => {
@@ -434,7 +481,10 @@ function render() {
     q('.power').disabled = !l.connected || busy;
     l.el.querySelectorAll('.rows input, .rows select, .rows button').forEach(c => { c.disabled = busy; });
     // A setting the lantern's firmware does not have yet is greyed out.
-    l.el.querySelectorAll('input[data-i]').forEach(c => { if (+c.dataset.i >= l.count) c.disabled = true; });
+    l.el.querySelectorAll('input[data-i], input[data-c]').forEach(c => { if (+(c.dataset.i || c.dataset.c) >= l.count) c.disabled = true; });
+    // Effects after Ghost need firmware 3.0.
+    q('.effect').querySelectorAll('option').forEach(o => { o.disabled = +o.value >= 2 && l.count < COUNT; });
+    if (l.count <= LINK) q('.talk').disabled = true;
     if (l.count <= EFFECT) q('.effect').disabled = true;       // needs firmware 1.2
     if (l.count <= LOWPOWER) q('.lowpower').disabled = true;   // needs firmware 1.6
     q('.advanced').hidden = !themed;
@@ -454,7 +504,7 @@ function render() {
 
 function addDemo() {
   const n = lanterns.length + 1;
-  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), count: COUNT, version: 'v2.0', connected: n !== 3 });
+  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), count: COUNT, version: 'v3.0', connected: n !== 3 });
   render();
 }
 
