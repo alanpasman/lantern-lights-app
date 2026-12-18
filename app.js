@@ -1,5 +1,5 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
@@ -406,15 +406,17 @@ function card(l) {
     '<div class="card-head"><h2></h2><span class="status"></span>' +
     '<label class="switch"><input type="checkbox" class="power" aria-label="Power"><span></span></label></div>' +
     '<div class="rows">' +
-    '<div class="row"><label>Theme</label><div class="pick"><select class="theme"></select>' +
-    '<button class="apply">Apply</button></div>' +
-    '<div class="pick"><button class="save">Save as theme</button><button class="delete">Delete theme</button></div></div>' +
     '<div class="row"><label>Effect</label><select class="effect">' +
     EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
     ROWS.map(sliderRow).join('') +
     '<label class="check"><input type="checkbox" class="talk"><span>Link with other lanterns</span></label>' +
     '<label class="check"><input type="checkbox" class="lowpower"><span>Low power</span></label>' +
-    '<details class="advanced"><summary>Advanced</summary>' +
+    '<details class="fold"><summary>Themes</summary>' +
+    '<div class="row"><label>Pick a theme</label><div class="pick"><select class="theme"></select>' +
+    '<button class="apply">Apply</button></div>' +
+    '<div class="pick"><button class="save">Save as theme</button><button class="delete">Delete theme</button></div></div>' +
+    '</details>' +
+    '<details class="fold advanced"><summary>Advanced</summary>' +
     ADVANCED.map(g =>
       '<div class="group" data-fx="' + g.fx + '"><h3>' + g.name + '</h3>' +
       g.items.map(it => it.colour
