@@ -1,5 +1,5 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
@@ -31,16 +31,20 @@ const DEFAULTS = [
   255, 200, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0,              // lamp
   // Raven Sign only: right, bottom, left and top colours, flicker
   255, 170, 0, 170, 0, 255, 255, 170, 0, 255, 170, 0, 0,
+  35, 8, 12, 35,                               // gentle wave: dip, seconds; rising: length, bottom at night
 ];
 const THEMED = 56;            // a lantern with at least this many settings has the theme bytes (firmware 2.0)
 const LANTERN_COUNT = 145;    // settings of a lantern with firmware 3.0
 const COUNT = DEFAULTS.length;   // settings of a Raven Sign
 const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9, LINK = 58, TOGETHER = 59, PASS = 60;
-const EFFECTS = ['Fire', 'Ghost', 'Candle', 'Embers', 'Storm', 'Aurora', 'Heartbeat', 'Underwater', 'Lamp', 'Sign'];
-const SIGN = 9, SIDES = 145;   // the sign's own effect, and the first of its settings
+const EFFECTS = ['Fire', 'Ghost', 'Candle', 'Embers', 'Storm', 'Aurora', 'Heartbeat', 'Underwater', 'Lamp', 'Sign',
+  'Gentle wave', 'Rising'];
+const SIGN = 9, WAVE = 10, RISING = 11, SIDES = 145;   // the sign's own effects, and the first of its settings
 // The sign's defaults: as a lantern's, but showing its side colours, not paled. Must match DEFAULTS in its firmware.
 const SIGN_DEFAULTS = DEFAULTS.map((v, i) => i === EFFECT ? SIGN : i === 5 ? 0 : v);
 const defaultsOf = l => l.sign ? SIGN_DEFAULTS : DEFAULTS;
+// The last effect a light has: Sign's followers came with firmware 1.1 of the sign.
+const lastEffect = l => l.sign ? (l.count >= COUNT ? RISING : SIGN) : SIGN - 1;
 const block = fx => 61 + (fx - 2) * 12;   // first setting of an effect's block, Candle (2) and later
 const NOT_IN_THEME = [POWER, LOWPOWER, LINK, TOGETHER, PASS];   // a theme leaves these alone
 const CHUNK = 500;            // bytes of firmware per Bluetooth write
@@ -147,15 +151,22 @@ const ADVANCED = [
     ...numbers.map((n, k) => ({ i: block(fx) + 9 + k, ...n })),
   ] })),
 ];
-// The sign's side colours, shown right under the effect.
-const SIGN_GROUP = { name: 'Side colours', fx: SIGN, items: [
+// The sign's own settings, shown right under the effect. fx may be a list of effects.
+const SIGN_GROUPS = [{ name: 'Side colours', fx: [SIGN, WAVE, RISING], items: [
   { i: SIDES + 9, colour: true, name: 'Top' },
   { i: SIDES, colour: true, name: 'Right side' },
   { i: SIDES + 3, colour: true, name: 'Bottom' },
   { i: SIDES + 6, colour: true, name: 'Left side' },
+] }, { name: 'Movement', fx: SIGN, items: [
   { i: SIDES + 12, name: 'Flicker', max: 100, text: v => v === 0 ? 'steady' : v },
-] };
-const GROUPS = ADVANCED.concat(SIGN_GROUP);
+] }, { name: 'Wave', fx: WAVE, items: [
+  { i: SIDES + 13, name: 'Depth', max: 100, text: pct },
+  { i: SIDES + 14, name: 'One wave', min: 2, max: 60, text: v => v + ' s' },
+] }, { name: 'Sunrise and sunset', fx: RISING, items: [
+  { i: SIDES + 15, name: 'One rise and set', min: 2, max: 240, text: v => v < 12 ? v * 5 + ' s' : (v / 12).toFixed(1) + ' min' },
+  { i: SIDES + 16, name: 'Bottom at night', max: 100, text: pct },
+] }];
+const GROUPS = ADVANCED.concat(SIGN_GROUPS);
 const SLIDERS = ROWS.concat(...GROUPS.map(g => g.items.filter(it => !it.colour)));
 const COLOURS = [].concat(...GROUPS.map(g => g.items.filter(it => it.colour)));
 
@@ -172,10 +183,10 @@ const targets = l => linked() ? lanterns.filter(x => x === l || (x.connected && 
 // A theme is a full list of setting values with a name. The built-in ones are the firmware's
 // defaults, one for each effect; the rest are kept on this device and can be exported to a file.
 // A lantern's themes leave the sign's side colours alone.
-const BUILT_IN = EFFECTS.map((name, fx) => (fx === SIGN
-  ? { name: 'Raven sign', values: SIGN_DEFAULTS }
+const BUILT_IN = EFFECTS.map((name, fx) => (fx >= SIGN
+  ? { name: fx === SIGN ? 'Raven sign' : name, values: SIGN_DEFAULTS.map((v, i) => i === EFFECT ? fx : v) }
   : { name: fx ? name : 'Purple fire', values: DEFAULTS.slice(0, LANTERN_COUNT).map((v, i) => i === EFFECT ? fx : v) }));
-const fits = (t, l) => l.sign || t.values[EFFECT] < SIGN;   // a lantern has no Sign effect
+const fits = (t, l) => t.values[EFFECT] <= lastEffect(l);   // a lantern has none of the sign's effects
 function validTheme(t) {
   return !!t && typeof t.name === 'string' && t.name.length > 0 && t.name.length <= 40 &&
     Array.isArray(t.values) && t.values.length >= 10 && t.values.length <= 255 &&
@@ -422,7 +433,7 @@ function show(l) {
     if (input.value !== value) input.value = value;
   }
   // Only the chosen effect's groups are shown in Advanced.
-  l.el.querySelectorAll('.group').forEach(g => { g.hidden = +g.dataset.fx >= 0 && +g.dataset.fx !== l.values[EFFECT]; });
+  l.el.querySelectorAll('.group').forEach(g => { g.hidden = g.dataset.fx !== '-1' && !g.dataset.fx.split(',').includes(String(l.values[EFFECT])); });
 }
 
 function sliderRow(r) {
@@ -447,7 +458,7 @@ function card(l) {
     '<div class="rows">' +
     '<div class="row"><label>Effect</label><select class="effect">' +
     EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
-    groupHtml(SIGN_GROUP) +
+    SIGN_GROUPS.map(groupHtml).join('') +
     ROWS.map(sliderRow).join('') +
     '<label class="check"><input type="checkbox" class="talk"><span>Link with other lanterns</span></label>' +
     '<label class="check"><input type="checkbox" class="lowpower"><span>Low power</span></label>' +
@@ -519,10 +530,10 @@ function render() {
     l.el.querySelectorAll('.rows input, .rows select, .rows button').forEach(c => { c.disabled = busy; });
     // A setting the lantern's firmware does not have yet is greyed out.
     l.el.querySelectorAll('input[data-i], input[data-c]').forEach(c => { if (+(c.dataset.i || c.dataset.c) >= l.count) c.disabled = true; });
-    // Effects after Ghost need firmware 3.0; Sign is only on the Raven Sign.
+    // Effects after Ghost need firmware 3.0; Sign and later are only on the Raven Sign.
     q('.effect').querySelectorAll('option').forEach(o => {
-      o.disabled = +o.value === SIGN ? !l.sign : +o.value >= 2 && l.count < LANTERN_COUNT;
-      o.hidden = +o.value === SIGN && !l.sign;
+      o.disabled = +o.value > lastEffect(l) || (+o.value >= 2 && l.count < LANTERN_COUNT);
+      o.hidden = +o.value >= SIGN && !l.sign;
     });
     if (l.count <= LINK) q('.talk').disabled = true;
     if (l.count <= EFFECT) q('.effect').disabled = true;       // needs firmware 1.2
@@ -546,7 +557,7 @@ function render() {
 
 function addDemo(sign) {
   if (sign) {
-    lanterns.push({ name: 'RavenSign-DEMO', sign, values: Uint8Array.from(SIGN_DEFAULTS), count: COUNT, version: 'v1.0', connected: true });
+    lanterns.push({ name: 'RavenSign-DEMO', sign, values: Uint8Array.from(SIGN_DEFAULTS), count: COUNT, version: 'v1.1', connected: true });
     render();
     return;
   }

@@ -4,7 +4,8 @@ A web app for Chrome on Android that adjusts Bluetooth lantern lights: power, br
 intensity, mist, paleness, colour, colour cycle, rotation, the effect (nine of them) and whether
 lanterns link with each other. It can also send a firmware file to a lantern.
 
-It also controls the Raven Sign, which has a colour for each side of its frame. "Change all lanterns
+It also controls the Raven Sign, which has a colour for each side of its frame and effects of
+its own (Sign, Gentle wave, Rising). "Change all lanterns
 together" stays within one kind of light.
 
 Advanced holds each effect's colours and timing. A theme is a named copy of every setting; saved
