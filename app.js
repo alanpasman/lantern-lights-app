@@ -1,11 +1,13 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.2';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_CONTROL = '7a1e0004-5c1f-4b8e-9d7a-4c616e746572';
 const OTA_DATA = '7a1e0005-5c1f-4b8e-9d7a-4c616e746572';
 
+// Two kinds of light use this app: Lanterns and the Raven Sign. Both have the settings up to Lamp;
+// the sign has a few more after them.
 // A lantern's settings are one list of bytes. The first ten are the everyday controls; the rest
 // (firmware 2.0 and later) are the theme: each effect's colours and the numbers that shape it.
 // Firmware 3.0 added the link settings and a block of 12 for each effect from Candle on.
@@ -27,11 +29,18 @@ const DEFAULTS = [
   120, 0, 0, 255, 0, 10, 255, 70, 50, 56, 25, 65,        // heartbeat
   0, 20, 150, 0, 110, 220, 130, 255, 230, 50, 60, 15,    // underwater
   255, 200, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0,              // lamp
+  // Raven Sign only: right, bottom, left and top colours, flicker
+  255, 170, 0, 170, 0, 255, 255, 170, 0, 255, 170, 0, 0,
 ];
 const THEMED = 56;            // a lantern with at least this many settings has the theme bytes (firmware 2.0)
-const COUNT = DEFAULTS.length;
+const LANTERN_COUNT = 145;    // settings of a lantern with firmware 3.0
+const COUNT = DEFAULTS.length;   // settings of a Raven Sign
 const POWER = 0, CYCLE = 7, EFFECT = 8, LOWPOWER = 9, LINK = 58, TOGETHER = 59, PASS = 60;
-const EFFECTS = ['Fire', 'Ghost', 'Candle', 'Embers', 'Storm', 'Aurora', 'Heartbeat', 'Underwater', 'Lamp'];
+const EFFECTS = ['Fire', 'Ghost', 'Candle', 'Embers', 'Storm', 'Aurora', 'Heartbeat', 'Underwater', 'Lamp', 'Sign'];
+const SIGN = 9, SIDES = 145;   // the sign's own effect, and the first of its settings
+// The sign's defaults: as a lantern's, but showing its side colours, not paled. Must match DEFAULTS in its firmware.
+const SIGN_DEFAULTS = DEFAULTS.map((v, i) => i === EFFECT ? SIGN : i === 5 ? 0 : v);
+const defaultsOf = l => l.sign ? SIGN_DEFAULTS : DEFAULTS;
 const block = fx => 61 + (fx - 2) * 12;   // first setting of an effect's block, Candle (2) and later
 const NOT_IN_THEME = [POWER, LOWPOWER, LINK, TOGETHER, PASS];   // a theme leaves these alone
 const CHUNK = 500;            // bytes of firmware per Bluetooth write
@@ -138,22 +147,35 @@ const ADVANCED = [
     ...numbers.map((n, k) => ({ i: block(fx) + 9 + k, ...n })),
   ] })),
 ];
-const SLIDERS = ROWS.concat(...ADVANCED.map(g => g.items.filter(it => !it.colour)));
-const COLOURS = [].concat(...ADVANCED.map(g => g.items.filter(it => it.colour)));
+// The sign's side colours, shown right under the effect.
+const SIGN_GROUP = { name: 'Side colours', fx: SIGN, items: [
+  { i: SIDES + 9, colour: true, name: 'Top' },
+  { i: SIDES, colour: true, name: 'Right side' },
+  { i: SIDES + 3, colour: true, name: 'Bottom' },
+  { i: SIDES + 6, colour: true, name: 'Left side' },
+  { i: SIDES + 12, name: 'Flicker', max: 100, text: v => v === 0 ? 'steady' : v },
+] };
+const GROUPS = ADVANCED.concat(SIGN_GROUP);
+const SLIDERS = ROWS.concat(...GROUPS.map(g => g.items.filter(it => !it.colour)));
+const COLOURS = [].concat(...GROUPS.map(g => g.items.filter(it => it.colour)));
 
 const demo = new URLSearchParams(location.search).has('demo');
-const lanterns = [];   // { name, device, settings, otaControl, otaData, version, count, values, connected, busy, dirty, updating, el }
+const lanterns = [];   // { name, sign, device, settings, otaControl, otaData, version, count, values, connected, busy, dirty, updating, el }
 const $ = id => document.getElementById(id);
 const say = (text, warn) => { $('msg').textContent = text || ''; $('msg').className = warn ? 'note warn' : 'note'; };
 const hex = (v, i) => '#' + [0, 1, 2].map(k => v[i + k].toString(16).padStart(2, '0')).join('');
 const linked = () => $('link').checked && !$('linkRow').hidden;
-const targets = l => linked() ? lanterns.filter(x => x.connected) : [l];
+// Changing all together stays within one kind: lanterns with lanterns, signs with signs.
+const targets = l => linked() ? lanterns.filter(x => x === l || (x.connected && !!x.sign === !!l.sign)) : [l];
 
 // ---- Themes ----
 // A theme is a full list of setting values with a name. The built-in ones are the firmware's
 // defaults, one for each effect; the rest are kept on this device and can be exported to a file.
-const BUILT_IN = EFFECTS.map((name, fx) => (
-  { name: fx ? name : 'Purple fire', values: DEFAULTS.map((v, i) => i === EFFECT ? fx : v) }));
+// A lantern's themes leave the sign's side colours alone.
+const BUILT_IN = EFFECTS.map((name, fx) => (fx === SIGN
+  ? { name: 'Raven sign', values: SIGN_DEFAULTS }
+  : { name: fx ? name : 'Purple fire', values: DEFAULTS.slice(0, LANTERN_COUNT).map((v, i) => i === EFFECT ? fx : v) }));
+const fits = (t, l) => l.sign || t.values[EFFECT] < SIGN;   // a lantern has no Sign effect
 function validTheme(t) {
   return !!t && typeof t.name === 'string' && t.name.length > 0 && t.name.length <= 40 &&
     Array.isArray(t.values) && t.values.length >= 10 && t.values.length <= 255 &&
@@ -166,7 +188,7 @@ const storeThemes = () => localStorage.setItem('lantern-themes', JSON.stringify(
 
 function applyTheme(l, name) {
   const t = themes().find(x => x.name === name);
-  if (!t) return;
+  if (!t || !fits(t, l)) return;
   for (const x of targets(l)) {
     for (let i = 0; i < COUNT && i < t.values.length; i++) if (!NOT_IN_THEME.includes(i)) x.values[i] = t.values[i];
     show(x);
@@ -178,7 +200,7 @@ function saveTheme(l) {
   const name = (prompt('Name for this theme:') || '').trim().slice(0, 40);
   if (!name) return;
   if (BUILT_IN.some(t => t.name === name)) { say('"' + name + '" is a built-in theme. Pick another name.', true); return; }
-  saved = saved.filter(t => t.name !== name).concat({ name, values: Array.from(l.values) });
+  saved = saved.filter(t => t.name !== name).concat({ name, values: Array.from(l.values.slice(0, l.count)) });
   storeThemes();
   renderThemes(name);
   say('Saved theme "' + name + '".');
@@ -221,8 +243,9 @@ function renderThemes(keep) {
     const sel = l.el.querySelector('.theme');
     const was = keep || sel.value;
     sel.textContent = '';
-    for (const t of themes()) sel.append(new Option(t.name, t.name));
-    if (themes().some(t => t.name === was)) sel.value = was;
+    const list = themes().filter(t => fits(t, l));
+    for (const t of list) sel.append(new Option(t.name, t.name));
+    if (list.some(t => t.name === was)) sel.value = was;
   }
   $('themeTools').hidden = lanterns.length === 0;
   $('export').disabled = saved.length === 0;
@@ -249,11 +272,13 @@ async function connect(l) {
   // Version and firmware update. A lantern with older firmware has neither.
   l.otaControl = l.otaData = null;
   l.version = '';
+  l.sign = false;
   try {
     l.otaControl = await svc.getCharacteristic(OTA_CONTROL);
     l.otaData = await svc.getCharacteristic(OTA_DATA);
     const st = await l.otaControl.readValue();
     l.version = 'v' + st.getUint8(0) + '.' + st.getUint8(1);
+    l.sign = st.byteLength > 8 && st.getUint8(8) === 1;   // only the sign sends its model
   } catch (e) {
     l.otaControl = l.otaData = null;
   }
@@ -310,7 +335,7 @@ function change(l, pairs) {
 
 // Back to the built-in look, keeping power, the chosen effect, low power and the link settings.
 function reset(l) {
-  change(l, DEFAULTS.map((v, i) => [i, v]).filter(([i]) => i !== EFFECT && !NOT_IN_THEME.includes(i)));
+  change(l, defaultsOf(l).map((v, i) => [i, v]).filter(([i]) => i !== EFFECT && !NOT_IN_THEME.includes(i)));
 }
 
 // ---- Firmware update ----
@@ -333,9 +358,15 @@ async function update(l, file) {
     return;
   }
   const data = new Uint8Array(await file.arrayBuffer());
-  // 0xE9 starts every ESP32 firmware; the service id is only in lantern firmware.
+  // 0xE9 starts every ESP32 firmware; the service id is only in lantern and sign firmware.
   if (data.length < 1024 || data.length > MAX_FIRMWARE || data[0] !== 0xE9 || !findBytes(data, SERVICE)) {
-    tell(file.name + ' is not lantern firmware. Pick firmware.bin from the build folder.', true);
+    tell(file.name + ' is not lantern or sign firmware. Pick firmware.bin from the build folder.', true);
+    return;
+  }
+  // The sign's firmware has its Bluetooth name in it. The wrong kind would run, but not work.
+  const forSign = findBytes(data, 'RavenSign-');
+  if (forSign !== !!l.sign) {
+    tell(file.name + ' is firmware for a ' + (forSign ? 'Raven Sign' : 'Lantern') + ', and ' + l.name + ' is not one.', true);
     return;
   }
   if (!confirm('Update ' + l.name + ' with ' + file.name + ' (' + Math.round(data.length / 1024) + ' KB)?')) return;
@@ -399,6 +430,14 @@ function sliderRow(r) {
     '<input type="range" min="' + (r.min || 0) + '" max="' + r.max + '" data-i="' + r.i + '" class="' + (r.cls || '') + '"></div>';
 }
 
+function groupHtml(g) {
+  return '<div class="group" data-fx="' + g.fx + '"><h3>' + g.name + '</h3>' +
+    g.items.map(it => it.colour
+      ? '<div class="row swatch"><label>' + it.name + '</label><input type="color" data-c="' + it.i + '"></div>'
+      : sliderRow(it)).join('') +
+    '</div>';
+}
+
 function card(l) {
   const el = document.createElement('section');
   el.className = 'card';
@@ -408,6 +447,7 @@ function card(l) {
     '<div class="rows">' +
     '<div class="row"><label>Effect</label><select class="effect">' +
     EFFECTS.map((name, n) => '<option value="' + n + '">' + name + '</option>').join('') + '</select></div>' +
+    groupHtml(SIGN_GROUP) +
     ROWS.map(sliderRow).join('') +
     '<label class="check"><input type="checkbox" class="talk"><span>Link with other lanterns</span></label>' +
     '<label class="check"><input type="checkbox" class="lowpower"><span>Low power</span></label>' +
@@ -417,12 +457,7 @@ function card(l) {
     '<div class="pick"><button class="save">Save as theme</button><button class="delete">Delete theme</button></div></div>' +
     '</details>' +
     '<details class="fold advanced"><summary>Advanced</summary>' +
-    ADVANCED.map(g =>
-      '<div class="group" data-fx="' + g.fx + '"><h3>' + g.name + '</h3>' +
-      g.items.map(it => it.colour
-        ? '<div class="row swatch"><label>' + it.name + '</label><input type="color" data-c="' + it.i + '"></div>'
-        : sliderRow(it)).join('') +
-      '</div>').join('') +
+    ADVANCED.map(groupHtml).join('') +
     '</details>' +
     '</div>' +
     '<div class="card-foot"><button class="reset">Reset to defaults</button>' +
@@ -484,8 +519,11 @@ function render() {
     l.el.querySelectorAll('.rows input, .rows select, .rows button').forEach(c => { c.disabled = busy; });
     // A setting the lantern's firmware does not have yet is greyed out.
     l.el.querySelectorAll('input[data-i], input[data-c]').forEach(c => { if (+(c.dataset.i || c.dataset.c) >= l.count) c.disabled = true; });
-    // Effects after Ghost need firmware 3.0.
-    q('.effect').querySelectorAll('option').forEach(o => { o.disabled = +o.value >= 2 && l.count < COUNT; });
+    // Effects after Ghost need firmware 3.0; Sign is only on the Raven Sign.
+    q('.effect').querySelectorAll('option').forEach(o => {
+      o.disabled = +o.value === SIGN ? !l.sign : +o.value >= 2 && l.count < LANTERN_COUNT;
+      o.hidden = +o.value === SIGN && !l.sign;
+    });
     if (l.count <= LINK) q('.talk').disabled = true;
     if (l.count <= EFFECT) q('.effect').disabled = true;       // needs firmware 1.2
     if (l.count <= LOWPOWER) q('.lowpower').disabled = true;   // needs firmware 1.6
@@ -500,13 +538,20 @@ function render() {
     show(l);
   }
   $('empty').hidden = lanterns.length > 0;
-  $('linkRow').hidden = lanterns.filter(l => l.connected).length < 2;
+  const signs = lanterns.filter(l => l.connected && l.sign).length;
+  const others = lanterns.filter(l => l.connected && !l.sign).length;
+  $('linkRow').hidden = signs < 2 && others < 2;
   renderThemes();
 }
 
-function addDemo() {
+function addDemo(sign) {
+  if (sign) {
+    lanterns.push({ name: 'RavenSign-DEMO', sign, values: Uint8Array.from(SIGN_DEFAULTS), count: COUNT, version: 'v1.0', connected: true });
+    render();
+    return;
+  }
   const n = lanterns.length + 1;
-  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), count: COUNT, version: 'v3.0', connected: n !== 3 });
+  lanterns.push({ name: 'Lantern-DEM' + n, values: Uint8Array.from(DEFAULTS), count: LANTERN_COUNT, version: 'v3.0', connected: n !== 4 });
   render();
 }
 
@@ -515,7 +560,7 @@ $('add').onclick = addLantern;
 $('export').onclick = exportThemes;
 $('import').onclick = () => { $('importFile').value = ''; $('importFile').click(); };
 $('importFile').onchange = () => { if ($('importFile').files[0]) importThemes($('importFile').files[0]); };
-if (demo) { addDemo(); addDemo(); say('Demo: no Bluetooth, the controls change nothing.'); }
+if (demo) { addDemo(true); addDemo(); addDemo(); say('Demo: no Bluetooth, the controls change nothing.'); }
 else if (!navigator.bluetooth) {
   $('add').disabled = true;
   say('This browser has no Web Bluetooth. Open the page in Chrome on Android, or Chrome on a computer.', true);
