@@ -1,5 +1,5 @@
 // Shown at the bottom of the page. Raise it with every change to the app.
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 
 const SERVICE = '7a1e0001-5c1f-4b8e-9d7a-4c616e746572';
 const SETTINGS = '7a1e0002-5c1f-4b8e-9d7a-4c616e746572';
@@ -318,20 +318,34 @@ async function addLantern() {
 // Send the lantern's values. If a send is in flight, the newest values go out when it ends.
 // A short list fits one unconfirmed packet. The full list may not on every phone, so it is
 // sent as a confirmed write, which Bluetooth splits up when it has to.
+// A write can fail now and then on a busy radio, so it is tried a few times before giving up.
+const SEND_TRIES = 4;
 async function send(l) {
   if (!l.connected || demo || l.updating) return;
   if (l.busy) { l.dirty = true; return; }
   l.busy = true;
-  try {
-    do {
-      l.dirty = false;
+  let failed = 0;
+  do {
+    l.dirty = false;
+    try {
       const data = l.values.slice(0, l.count);
       if (data.length <= 20) await l.settings.writeValueWithoutResponse(data);
       else await l.settings.writeValueWithResponse(data);
-    } while (l.dirty);
-  } catch (e) {
-    say(l.name + ': ' + e.message, true);
-  }
+      failed = 0;
+      if (l.warned) { l.warned = false; say(''); }
+    } catch (e) {
+      if (l.connected && ++failed < SEND_TRIES) {
+        await new Promise(done => setTimeout(done, 200 * failed));
+        l.dirty = true;
+      } else {
+        l.warned = true;
+        l.dirty = false;
+        say(l.connected
+          ? l.name + ' did not take the change (' + e.message + '). Try it again, or close and reopen the app.'
+          : l.name + ' disconnected before the change arrived. Tap Reconnect and try it again.', true);
+      }
+    }
+  } while (l.dirty && l.connected && !l.updating);
   l.busy = false;
 }
 
